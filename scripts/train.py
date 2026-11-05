@@ -333,7 +333,7 @@ def main():
                              "multi-year-event months, close to observed variability.")
     parser.add_argument("--target", choices=("multi", "single"), default="multi",
                         help="Event class the reward targets. 'single' applies "
-                             "apply_single_year_preset (6-12 month band, ONI(t-1) "
+                             "apply_single_year_preset (6-11 month band, ONI(t-1) "
                              "counter, 13-feature observation).")
     parser.add_argument("--no-wandb", action="store_true", help="Disable W&B logging")
     parser.add_argument("--name", type=str, default="train-run", help="Name of WandB training Run")

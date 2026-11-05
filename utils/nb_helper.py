@@ -49,6 +49,65 @@ def phase_masks(target='multi'):
     return SY_PHASE_MASKS if str(target) == 'single' else PHASE_MASKS
 
 
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def target_of(npz_or_path):
+    """Event class an archive was produced for; 'multi' if it predates the field."""
+    d = np.load(npz_or_path, allow_pickle=True) if isinstance(npz_or_path, (str, Path)) \
+        else npz_or_path
+    return str(d['target_event']) if 'target_event' in d.files else 'multi'
+
+
+def target_of_model(prefix):
+    """Event class an ensemble was trained for.
+
+    Reads plots/<prefix>/inference.npz, else seed 0's envconfig sidecar (models are
+    often not copied back from the cluster). Warns before falling back to 'multi'.
+    """
+    archive = ROOT / "plots" / prefix / "inference.npz"
+    if archive.exists():
+        return target_of(archive)
+    sidecar = ROOT / "models" / f"{prefix}_seed0_envconfig.json"
+    if sidecar.exists():
+        return json.loads(sidecar.read_text()).get('target_event', 'multi')
+    warnings.warn(f"No inference.npz or envconfig for {prefix!r}; assuming multi-year.",
+                  stacklevel=2)
+    return 'multi'
+
+
+def target_spec(target='multi'):
+    """Everything a notebook needs to switch between multi-year and single-year runs.
+
+    codes / other_codes -- label codes of the target class and of the other class
+    masks, labels       -- phase_masks(target) and the matching PHASE_LABELS
+    prefix, abbr        -- 'Multi-year'/'MY' or 'Single-year'/'SY' for titles
+    band                -- event length range of the class in months (None = open)
+    """
+    single = str(target) == 'single'
+    my, sy = {'el_nino': 3, 'la_nina': 4}, {'el_nino': 1, 'la_nina': 2}
+    prefix, abbr = ('Single-year', 'SY') if single else ('Multi-year', 'MY')
+    return {
+        'target': 'single' if single else 'multi',
+        'codes': sy if single else my,
+        'other_codes': my if single else sy,
+        'masks': phase_masks(target),
+        'prefix': prefix,
+        'abbr': abbr,
+        'labels': {'total': f'Total {abbr}E', 'el_nino': f'{prefix} El Niño',
+                   'la_nina': f'{prefix} La Niña'},
+        'band': (6, 12) if single else (13, None),
+    }
+
+
+def figs_dir(name):
+    """Paper-figure folder for a model. m1 stays top-level because paper/results.tex
+    includes figs/*.pdf; every other model gets figs/<name>/ so it cannot overwrite them."""
+    out = ROOT / "figs" if name == "m1" else ROOT / "figs" / name
+    out.mkdir(parents=True, exist_ok=True)
+    return out
+
+
 def _zscore(x):
     x = np.asarray(x, float)
     sd = x.std()

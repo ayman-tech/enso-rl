@@ -179,10 +179,9 @@ def apply_single_year_preset(env_config: EnvConfig) -> EnvConfig:
     env_config.reward_index = "oni_lag1"
     env_config.obs_dim = 13
     rc = env_config.reward_config
-    # Zero beyond 12 months: a 1.0 band there would still pay net +0.30 in month 13
-    # against the penalty ramp's first -0.70, pulling events into the multi-year class.
-    rc["duration_bands"] = [[5, 0.1], [12, 1.0], [None, 0.0]]
-    rc["duration_ceiling_el_nino"] = 12
-    rc["duration_ceiling_la_nina"] = 12
+    # against the penalty ramp's first -0.70.
+    rc["duration_bands"] = [[5, 0.1], [11, 1.0], [None, 0.0]]
+    rc["duration_ceiling_el_nino"] = 11
+    rc["duration_ceiling_la_nina"] = 11
     env_config.__post_init__()
     return env_config

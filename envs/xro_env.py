@@ -272,7 +272,7 @@ class XROMultiYearEnv(gym.Env):
         duration_penalty = 0.0
         if self.consecutive_enso_months > 0:
             # Staircase from duration_bands. Multi-year default: 0.1 (months 1-6),
-            # 0.3 (7-12), 1.0 (13+). Single-year: 0.1, 1.0 (6-12), 0 beyond.
+            # 0.3 (7-12), 1.0 (13+). Single-year: 0.1, 1.0 (6-11), 0 beyond.
             for max_k, band_reward in self.duration_bands:
                 if max_k is None or self.consecutive_enso_months <= max_k:
                     duration_reward = band_reward
