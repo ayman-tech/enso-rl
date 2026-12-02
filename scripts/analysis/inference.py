@@ -96,6 +96,7 @@ from pathlib import Path
 
 repo_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(repo_root))
+from utils.parallel import default_workers  # noqa: E402
 
 from utils.model_io import load_environment, resolve_env_config, envconfig_path
 from utils.enso_classifier import ONI_SMOOTH_MONTHS
@@ -212,7 +213,7 @@ def main():
                         help="Output npz path (default: plots/{model}/inference.npz). "
                              "Use it to write a verification run without clobbering.")
     parser.add_argument("--workers",     type=int, default=None,
-                        help="Parallel seeds at once (default: cpu_count - 2; use 1 "
+                        help="Parallel seeds at once (default: Slurm allocation, else cpu_count - 2; use 1 "
                              "for serial). Mirrors shapley/counterfactual_analysis; "
                              "results are identical to serial.")
     args = parser.parse_args()
@@ -306,7 +307,7 @@ def main():
         rollout_seeds[si] = r_seeds
         worker_args.append((si, seed, f"{args.model}_seed{seed}", r_seeds, T, env_config))
 
-    n_workers = args.workers if args.workers else max(1, cpu_count() - 2)
+    n_workers = args.workers if args.workers else default_workers()
     n_workers = min(n_workers, n_seeds)  # no more workers than seeds
 
     if n_workers > 1:

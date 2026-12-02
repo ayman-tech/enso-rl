@@ -17,12 +17,6 @@ total_timesteps ?= 1200000
 # months, close to observed variability.
 action_penalty ?=
 AP := $(if $(action_penalty),--action-penalty $(action_penalty),)
-# Parallel agents / seeds at once. Unset = each script's default (cpu_count-2, itself
-# capped at the number of seeds). Set it on a cluster: multiprocessing.cpu_count()
-# reports the NODE's cores, not your --cpus-per-task allocation, so a 30-seed
-# ensemble-robust on a 16-CPU allocation would oversubscribe ~2x.
-workers ?=
-WORKERS := $(if $(workers),--workers $(workers),)
 # Event class the reward targets: multi (> 12 months, the m1 setup) or single (6-12 months).
 target ?= multi
 TARGET := --target $(target)
@@ -30,13 +24,13 @@ TARGET := --target $(target)
 train:
 	uv run scripts/train.py --total-timesteps $(total_timesteps) --name $(name) $(AP) $(TARGET)
 ensemble-quick:
-	uv run scripts/train_ensemble.py --prefix $(name) --n-seeds 10 --total-timesteps $(total_timesteps) $(AP) $(WORKERS) $(TARGET) --no-wandb
+	uv run scripts/train_ensemble.py --prefix $(name) --n-seeds 10 --total-timesteps $(total_timesteps) $(AP) $(TARGET) --no-wandb
 ensemble-robust:
-	uv run scripts/train_ensemble.py --prefix $(name) --n-seeds 30 --total-timesteps $(total_timesteps) $(AP) $(WORKERS) $(TARGET) --no-wandb
+	uv run scripts/train_ensemble.py --prefix $(name) --n-seeds 30 --total-timesteps $(total_timesteps) $(AP) $(TARGET) --no-wandb
 
 # --- Inference: paired rollouts → raw per-step npz (lift + seasonality) ---
 inference:
-	uv run scripts/analysis/inference.py --model $(name) --n-rollouts 30 --months 1200 $(WORKERS)
+	uv run scripts/analysis/inference.py --model $(name) --n-rollouts 30 --months 1200
 
 # =============== X-AI methods ================
 shapley:
@@ -83,19 +77,19 @@ xai-robust:
 # robust = longer training for convergence (publication model) + heavy inference.
 # 240k was undertrained (policy_std still falling, KL/clip rising), so robust >> quick.
 train-quick:
-	$(MAKE) ensemble-quick name=$(name) total_timesteps=$(total_timesteps) action_penalty=$(action_penalty) workers=$(workers) target=$(target)
-	$(MAKE) inference name=$(name) workers=$(workers)
+	$(MAKE) ensemble-quick name=$(name) total_timesteps=$(total_timesteps) action_penalty=$(action_penalty) target=$(target)
+	$(MAKE) inference name=$(name)
 
 train-robust:
-	$(MAKE) ensemble-robust name=$(name) action_penalty=$(action_penalty) workers=$(workers) target=$(target)
-	$(MAKE) inference name=$(name) workers=$(workers)
+	$(MAKE) ensemble-robust name=$(name) action_penalty=$(action_penalty) target=$(target)
+	$(MAKE) inference name=$(name)
 
 full-quick:
-	$(MAKE) train-quick name=$(name) action_penalty=$(action_penalty) workers=$(workers) target=$(target)
+	$(MAKE) train-quick name=$(name) action_penalty=$(action_penalty) target=$(target)
 	$(MAKE) xai-quick name=$(name) target=$(target)
 
 full-robust:
-	$(MAKE) train-robust name=$(name) action_penalty=$(action_penalty) workers=$(workers) target=$(target)
+	$(MAKE) train-robust name=$(name) action_penalty=$(action_penalty) target=$(target)
 	$(MAKE) xai-robust name=$(name) target=$(target)
 
 

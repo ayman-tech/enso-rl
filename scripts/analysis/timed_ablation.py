@@ -20,7 +20,6 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
-from multiprocessing import cpu_count
 from dataclasses import asdict
 from pathlib import Path
 
@@ -29,6 +28,7 @@ from scipy.stats import t as student_t
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from utils.parallel import default_workers  # noqa: E402
 
 DYNAMIC = ('state', 'state_unclipped', 'current_step', 'month_offset',
            'enso_history', 'consecutive_enso_months', 'enso_phase_sign')
@@ -166,7 +166,7 @@ def main():
         parser.error('Removal windows must fit action lags 1..12')
     if len(set(args.seeds)) != len(args.seeds) or len(set(args.features))!=len(args.features) or args.lags!=sorted(set(args.lags)):
         parser.error('Seeds/features must be unique; lags unique and increasing')
-    args.workers = min(len(args.seeds), max(1, cpu_count() - 2))
+    args.workers = min(len(args.seeds), default_workers())
     print(f'Using {args.workers} workers for {len(args.seeds)} agents', flush=True)
     args.output = args.output or ROOT/'plots'/args.model/'timing_interventions'
     args.output.mkdir(parents=True, exist_ok=True)

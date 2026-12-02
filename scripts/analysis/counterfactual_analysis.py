@@ -21,6 +21,7 @@ from scipy import stats as sp_stats
 
 repo_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(repo_root))
+from utils.parallel import default_workers  # noqa: E402
 
 # Project imports must come AFTER the sys.path.insert above: running this file as a
 # script puts scripts/analysis on sys.path[0], not the repo root, so `utils` is not
@@ -371,7 +372,7 @@ def run_ensemble(args, output_dir):
     controllable = None
     used = []
 
-    n_workers = args.workers if args.workers else max(1, cpu_count() - 2)
+    n_workers = args.workers if args.workers else default_workers()
     n_workers = min(n_workers, len(args.seeds))  # no more workers than tasks
 
     worker_args = [(s, f"{args.model}_seed{s}", args.months, args.n_runs, args.seed)
@@ -486,7 +487,7 @@ def main():
     parser.add_argument("--n-runs", type=int, default=20, help="Number of paired runs per seed")
     parser.add_argument("--seed", type=int, default=42, help="Master seed")
     parser.add_argument("--workers", type=int, default=None,
-                        help="Parallel workers (default: cpu_count - 2; use 1 for serial)")
+                        help="Parallel workers (default: Slurm allocation, else cpu_count - 2; use 1 for serial)")
     parser.add_argument("--no-wandb", action="store_true", help="Disable W&B logging")
     args = parser.parse_args()
 

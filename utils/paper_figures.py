@@ -22,7 +22,7 @@ _HEIGHT_MM = {
     'forcing_lifecycle': 137, 'state_lifecycle': 137,
     'seed_sensitivity': 88, 'train_reward': 67,
     'train_diagnostics': 110, 'counterfactual': 88, 'shapley': 88,
-    'xai_driver_comparison': 120, 'xai_driver_comparison_count': 120,
+    'xai_driver_comparison_count': 120,
 }
 
 
@@ -42,7 +42,9 @@ def save_paper_fig(fig, path, *, width_mm=PAPER_WIDTH_MM, height_mm=None,
 
     stem = Path(path).stem
     if height_mm is None:
-        height_mm = _HEIGHT_MM.get(stem, width_mm * fig.get_figheight() / fig.get_figwidth())
+        # Single-year exports (stem + "_single") share the multi-year figure's height.
+        height_mm = _HEIGHT_MM.get(stem.removesuffix('_single'),
+                                   width_mm * fig.get_figheight() / fig.get_figwidth())
     # Text is set in final-size points below; graphical marks must also be
     # adapted when a large diagnostic canvas is reduced to manuscript width.
     # Cache original sizes so a second export of the same figure is idempotent.

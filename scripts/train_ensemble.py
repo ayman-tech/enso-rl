@@ -22,11 +22,11 @@ import time
 import argparse
 import subprocess
 from pathlib import Path
-from multiprocessing import cpu_count
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 repo_root = Path(__file__).parent.parent
 sys.path.insert(0, str(repo_root))
+from utils.parallel import default_workers  # noqa: E402
 
 
 def _build_cmd(seed, args, train_script):
@@ -86,7 +86,7 @@ def main():
                         help="Event class the reward targets (see scripts/train.py --target).")
     parser.add_argument("--no-wandb", action="store_true", help="Disable W&B logging")
     parser.add_argument("--workers", type=int, default=None,
-                        help="Parallel agents to train at once (default: cpu_count - 2; "
+                        help="Parallel agents to train at once (default: Slurm allocation, else cpu_count - 2; "
                              "use 1 for serial with live-streamed logs). Mirrors "
                              "shapley/counterfactual_analysis. Results are identical to "
                              "serial. Export thread caps (e.g. OMP_NUM_THREADS=1) in the "
@@ -95,7 +95,7 @@ def main():
 
     seeds = args.seeds if args.seeds is not None else list(range(args.n_seeds))
     train_script = str(repo_root / "scripts" / "train.py")
-    n_workers = args.workers if args.workers else max(1, cpu_count() - 2)
+    n_workers = args.workers if args.workers else default_workers()
     n_workers = min(n_workers, len(seeds))  # no more workers than tasks
 
     # Unlike the shapley/counterfactual pools (in-process NumPy → mp.Pool), each task

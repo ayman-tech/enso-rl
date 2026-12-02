@@ -101,9 +101,11 @@ def target_spec(target='multi'):
 
 
 def figs_dir(name):
-    """Paper-figure folder for a model. m1 stays top-level because paper/results.tex
-    includes figs/*.pdf; every other model gets figs/<name>/ so it cannot overwrite them."""
-    out = ROOT / "figs" if name == "m1" else ROOT / "figs" / name
+    """Paper-figure folder: one flat figs/ for every model, uploaded to Overleaf as is.
+    Notebooks keep single- and multi-year exports apart by name, not folder: single-year
+    figures add a "_single" suffix (FIG_SUFFIX in each notebook's setup cell). `name` is
+    kept so existing calls still work."""
+    out = ROOT / "figs"
     out.mkdir(parents=True, exist_ok=True)
     return out
 

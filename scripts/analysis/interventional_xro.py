@@ -36,6 +36,7 @@ from scipy import stats as sp_stats
 
 repo_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(repo_root))
+from utils.parallel import default_workers  # noqa: E402
 
 from config import EnvConfig
 from utils import suppress_warnings
@@ -252,7 +253,7 @@ def main():
                         help="Namespace label (match the ensemble prefix)")
     parser.add_argument("--workers", type=int, default=None,
                         help="Parallel workers across (target,sign) tasks "
-                             "(default: cpu_count - 2; 1 = serial)")
+                             "(default: Slurm allocation, else cpu_count - 2; 1 = serial)")
     parser.add_argument("--target", choices=("multi", "single"), default="multi",
                         help="Event class the occupancy deltas are scored on")
     args = parser.parse_args()
@@ -277,7 +278,7 @@ def main():
 
     n_signs = {'both': 2, 'pos': 1, 'neg': 1}[args.direction]
     n_tasks = len(targets) * n_signs
-    n_workers = args.workers if args.workers else max(1, cpu_count() - 2)
+    n_workers = args.workers if args.workers else default_workers()
     n_workers = min(n_workers, n_tasks)  # no more workers than tasks
 
     print(f"  N_RUNS={args.n_runs} MONTHS={args.months} MODE={args.mode} "
