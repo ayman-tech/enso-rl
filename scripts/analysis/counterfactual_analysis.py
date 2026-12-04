@@ -21,12 +21,14 @@ from scipy import stats as sp_stats
 
 repo_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(repo_root))
+from utils.parallel import default_workers  # noqa: E402
 
 # Project imports must come AFTER the sys.path.insert above: running this file as a
 # script puts scripts/analysis on sys.path[0], not the repo root, so `utils` is not
 # importable until repo_root is added.
 from stable_baselines3 import PPO
 from config import EnvConfig, WandbConfig
+from utils.model_io import resolve_env_config
 from utils.nb_helper import _fdr, _ttest_zero_p
 from utils.data_processing import load_observational_data, prepare_xro_parameters
 from utils.enso_classifier import (ONI_SMOOTH_MONTHS, classify_enso_event,
@@ -151,9 +153,9 @@ def simulate_counterfactual(env, model, num_months, seed,
 
     classified = classify_enso_event(enso_history, threshold=env.threshold,
                                      smooth_window=ONI_SMOOTH_MONTHS)
-    phase = mye_fraction_by_phase(classified)
+    phase = mye_fraction_by_phase(classified, target=env.target_event)
     # [1:] drops the initial-state label so month indexing matches inference.npz.
-    events = mye_event_rate_by_phase(classified[1:])
+    events = mye_event_rate_by_phase(classified[1:], target=env.target_event)
 
     return {
         'avg_reward': total_reward / num_months,
@@ -318,7 +320,8 @@ def _worker_counterfactual(worker_args):
     from utils import suppress_warnings
     suppress_warnings()
 
-    env_config = EnvConfig()
+    # The config the model was trained under (target event, reward index, obs size).
+    env_config = resolve_env_config(model_name)
     try:
         model, env, var_names = load_environment(model_name, env_config)
     except FileNotFoundError:
@@ -369,7 +372,7 @@ def run_ensemble(args, output_dir):
     controllable = None
     used = []
 
-    n_workers = args.workers if args.workers else max(1, cpu_count() - 2)
+    n_workers = args.workers if args.workers else default_workers()
     n_workers = min(n_workers, len(args.seeds))  # no more workers than tasks
 
     worker_args = [(s, f"{args.model}_seed{s}", args.months, args.n_runs, args.seed)
@@ -435,6 +438,10 @@ def run_ensemble(args, output_dir):
         print(f"\n  significant ({label}): raw p<0.05 = {(_P < 0.05).sum()}/{_P.size}  ->  "
               f"BH-FDR q<0.05 = {(_Q < 0.05).sum()}/{_Q.size}")
 
+    # Event class the occupancy deltas score, from the trained models' sidecar.
+    from utils.model_io import resolve_env_config
+    save_kw['target_event'] = resolve_env_config(
+        f"{args.model}_seed{args.seeds[0]}").target_event
     np.savez(output_dir / 'counterfactual_ensemble.npz', **save_kw)
     print(f"\n  Saved {output_dir / 'counterfactual_ensemble.npz'}")
 
@@ -480,7 +487,7 @@ def main():
     parser.add_argument("--n-runs", type=int, default=20, help="Number of paired runs per seed")
     parser.add_argument("--seed", type=int, default=42, help="Master seed")
     parser.add_argument("--workers", type=int, default=None,
-                        help="Parallel workers (default: cpu_count - 2; use 1 for serial)")
+                        help="Parallel workers (default: Slurm allocation, else cpu_count - 2; use 1 for serial)")
     parser.add_argument("--no-wandb", action="store_true", help="Disable W&B logging")
     args = parser.parse_args()
 

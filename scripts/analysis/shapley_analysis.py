@@ -23,6 +23,7 @@ from multiprocessing import cpu_count
 # Add repo root to path (must precede any repo-local imports)
 repo_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(repo_root))
+from utils.parallel import default_workers  # noqa: E402
 
 from utils import suppress_warnings
 from utils.results_io import save_csv
@@ -38,13 +39,15 @@ METRIC_LABELS = {
 }
 
 
-def compute_metric_from_trajectory(enso_history, threshold, metric):
+def compute_metric_from_trajectory(enso_history, threshold, metric, target='multi'):
     """Compute a scalar metric from an ENSO trajectory.
 
     Args:
         enso_history: List/array of Nino3.4 values
         threshold: ENSO event threshold
         metric: One of 'mye_prob', 'enso_months'
+        target: Event class 'mye_prob*' scores ('multi' or 'single'; see
+            EnvConfig.target_event)
 
     Returns:
         float: Metric value
@@ -56,7 +59,7 @@ def compute_metric_from_trajectory(enso_history, threshold, metric):
     if metric in ('mye_prob', 'mye_prob_el_nino', 'mye_prob_la_nina'):
         classified = classify_enso_event(enso, threshold=threshold,
                                          smooth_window=ONI_SMOOTH_MONTHS)
-        phase = mye_fraction_by_phase(classified)
+        phase = mye_fraction_by_phase(classified, target=target)
         return {'mye_prob': phase['total'], 'mye_prob_el_nino': phase['el_nino'],
                 'mye_prob_la_nina': phase['la_nina']}[metric]
 
@@ -83,7 +86,10 @@ def load_environment(model_path: str):
     from envs import XROMultiYearEnv
     from XRO.core import XRO
 
-    env_config = EnvConfig()
+    from utils.model_io import resolve_env_config
+
+    # The config the model was trained under (target event, reward index, obs size).
+    env_config = resolve_env_config(model_path)
     model_path_str = model_path
     if not model_path_str.endswith('.zip'):
         model_path_str += '.zip'
@@ -144,7 +150,8 @@ def simulate_with_coalition(env, model, coalition_mask, num_months, seed, metric
     if metric == 'avg_reward':
         return total_reward / num_months
 
-    return compute_metric_from_trajectory(enso_history, env.threshold, metric)
+    return compute_metric_from_trajectory(enso_history, env.threshold, metric,
+                                          target=env.target_event)
 
 
 def compute_shapley_for_seed(env, model, num_months, n_permutations, seed, metric='mye_prob'):
@@ -219,9 +226,9 @@ def simulate_coalition_phase_metrics(env, model, coalition_mask, num_months, see
 
     classified = classify_enso_event(np.asarray(enso_history), threshold=env.threshold,
                                      smooth_window=ONI_SMOOTH_MONTHS)
-    out = mye_fraction_by_phase(classified)
+    out = mye_fraction_by_phase(classified, target=env.target_event)
     # [1:] drops the initial-state label so month indexing matches inference.npz.
-    events = mye_event_rate_by_phase(classified[1:])
+    events = mye_event_rate_by_phase(classified[1:], target=env.target_event)
     out.update({f'count_{k}': v for k, v in events.items()})
     return out
 
@@ -334,57 +341,75 @@ PHASE_METRICS = {'total': 'mye_prob', 'el_nino': 'mye_prob_el_nino',
 COUNT_PHASES = ('count_total', 'count_el_nino', 'count_la_nina')
 
 
-def _worker_shapley_ensemble(worker_args):
-    """Worker: one trained seed -> mean Shapley per feature, for every phase.
+# Per-process cache: trained seed -> (model, env, global-RNG state right after load).
+# Workers are reused across tasks, so each process loads a given seed's model once.
+_SEED_CACHE = {}
 
-    Each worker loads its own model/env (spawn-safe) and seeds np.random
-    deterministically from the trained seed, so permutation sampling is
-    reproducible and INDEPENDENT of execution order. That determinism is what
-    makes the ensemble parallelizable: the previous version threaded a single
-    global RNG through nested loops (order-dependent), so it could not be split
-    across processes.
 
-    Phase fusion: the loop is now over env seeds (runs), and every run scores all
-    three phases from ONE set of rollouts (compute_shapley_phases_for_seed)
-    instead of re-simulating the full permutation set once per phase. This cuts
-    physics cost ~3x. Because the three phases now share permutations and env
-    seeds, results differ from the pre-fusion runs within Monte-Carlo error (an
-    unbiased common-random-numbers estimator), not bit-for-bit. Returns
-    (trained_seed, {phase: mean_sv}) or (seed, None) if the model is missing.
+def _load_seed(s, model_name, master_seed):
+    """Load (model, env) for trained seed `s` once per process.
+
+    Mirrors the original per-seed worker exactly: seed np.random from the trained
+    seed, THEN load (in case loading touches the global RNG), and remember the
+    resulting RNG state. Every run of this seed starts its permutation stream from
+    that state, so results match the old one-worker-per-seed loop bit-for-bit.
     """
-    s, model_name, months, n_runs, n_permutations, master_seed, env_seeds = worker_args
+    if s not in _SEED_CACHE:
+        np.random.seed(master_seed + 1 + s)
+        try:
+            model, env = load_environment(model_name)
+        except FileNotFoundError:
+            _SEED_CACHE[s] = None
+            return None
+        _SEED_CACHE[s] = (model, env, np.random.get_state())
+    return _SEED_CACHE[s]
+
+
+def _worker_shapley_run(task):
+    """Worker: one (trained seed, env run) pair -> Shapley per feature, every phase.
+
+    The unit of parallel work is a single run (not a whole seed), so up to
+    n_seeds * n_runs workers can be busy at once instead of n_seeds.
+
+    Reproducibility: originally each trained seed ran its runs sequentially from
+    one np.random stream seeded with master_seed + 1 + s. The only global-RNG
+    draws inside a run are the n_permutations np.random.permutation(9) calls
+    (env randomness uses the env's own generators, reseeded on every reset, and
+    XRO's global-RNG noise draws are snapshot/restored in utils/physics.py). So
+    run `ri` starts from the post-load state advanced by ri * n_permutations
+    permutation draws; replaying those draws reproduces the sequential stream
+    exactly, independent of execution order or worker count.
+
+    Phase fusion: every run scores all phases from ONE set of rollouts
+    (compute_shapley_phases_for_seed). Returns (seed, ri, {phase: sv[9]}) or
+    (seed, ri, None) if the model is missing.
+    """
+    s, ri, model_name, months, n_permutations, master_seed, es = task
 
     from utils import suppress_warnings
     suppress_warnings()
-    # Deterministic, order-independent permutation stream for this trained seed.
-    np.random.seed(master_seed + 1 + s)
 
-    try:
-        model, env = load_environment(model_name)
-    except FileNotFoundError:
-        return s, None
+    loaded = _load_seed(s, model_name, master_seed)
+    if loaded is None:
+        return s, ri, None
+    model, env, post_load_state = loaded
 
-    phases = list(PHASE_METRICS.keys()) + list(COUNT_PHASES)
-    feat = ACTION_NAMES
-    sv_runs = {p: np.zeros((n_runs, len(feat))) for p in phases}
-    for ri, es in enumerate(env_seeds):
-        sv_phase = compute_shapley_phases_for_seed(env, model, months,
-                                                   n_permutations, es)
-        for p in phases:
-            sv_runs[p][ri] = sv_phase[p]
-    out = {p: sv_runs[p].mean(axis=0) for p in phases}
-    print(f"  [worker] seed={s} done", flush=True)
-    return s, out
+    np.random.set_state(post_load_state)
+    for _ in range(ri * n_permutations):  # replay earlier runs' permutation draws
+        np.random.permutation(len(ACTION_NAMES))
+
+    sv_phase = compute_shapley_phases_for_seed(env, model, months, n_permutations, es)
+    return s, ri, sv_phase
 
 
 def run_ensemble(args, output_dir):
     """Cross-seed, phase-resolved Shapley: per-seed mean SV -> CIs across seeds.
 
-    Trained seeds are independent, so per-seed work is parallelized across
-    processes (--workers; default cpu_count-2, 1 = serial). Permutation sampling
-    is seeded deterministically per trained seed inside each worker, so the
-    serial and parallel paths produce identical results; aggregation across
-    seeds happens here in deterministic seed order.
+    Work is split into (trained seed, env run) tasks and parallelized across
+    processes (--workers; default: Slurm allocation, else cpu_count-2; 1 = serial). Permutation sampling
+    is seeded deterministically per trained seed and replayed per run (see
+    _worker_shapley_run), so serial and parallel paths with any worker count
+    produce identical results; aggregation happens here in deterministic order.
     Saves shapley_ensemble.npz for the convergence figure (Part D).
     """
     from scipy.stats import t as t_dist
@@ -399,25 +424,36 @@ def run_ensemble(args, output_dir):
     env_rng = np.random.default_rng(args.master_seed)
     env_seeds = [int(env_rng.integers(0, 2**31)) for _ in range(args.n_runs)]
 
-    n_workers = args.workers if args.workers else max(1, cpu_count() - 2)
-    n_workers = min(n_workers, len(args.seeds))  # no more workers than tasks
+    # One task per (trained seed, env run): n_seeds * n_runs independent units.
+    tasks = [(s, ri, f"{args.model}_seed{s}", args.months, args.n_permutations,
+              args.master_seed, es)
+             for s in args.seeds for ri, es in enumerate(env_seeds)]
 
-    worker_args = [(s, f"{args.model}_seed{s}", args.months, args.n_runs,
-                    args.n_permutations, args.master_seed, env_seeds)
-                   for s in args.seeds]
+    n_workers = args.workers if args.workers else default_workers()
+    n_workers = min(n_workers, len(tasks))  # no more workers than tasks
 
+    results = []
     if n_workers > 1:
-        print(f"  Parallel across {len(args.seeds)} seeds with {n_workers} workers", flush=True)
+        print(f"  Parallel: {len(tasks)} tasks ({len(args.seeds)} seeds x "
+              f"{args.n_runs} runs) on {n_workers} workers", flush=True)
         with mp.Pool(processes=n_workers) as pool:
-            results = pool.map(_worker_shapley_ensemble, worker_args)
+            for r in pool.imap_unordered(_worker_shapley_run, tasks, chunksize=1):
+                results.append(r)
+                print(f"  [{len(results)}/{len(tasks)}] seed={r[0]} run={r[1]} done",
+                      flush=True)
     else:
-        print("  Serial (workers=1)", flush=True)
-        results = [_worker_shapley_ensemble(wa) for wa in worker_args]
+        print(f"  Serial (workers=1): {len(tasks)} tasks", flush=True)
+        for t in tasks:
+            results.append(_worker_shapley_run(t))
 
-    # Aggregate in deterministic seed order (independent of completion order).
-    by_seed = {r[0]: r for r in results}
+    # Per-seed mean over runs, assembled in run order (independent of completion
+    # order), so it is numerically identical to the sequential per-seed loop.
+    by_task = {(s, ri): out for s, ri, out in results}
     for s in args.seeds:
-        _, out = by_seed[s]
+        runs = [by_task[(s, ri)] for ri in range(args.n_runs)]
+        out = None
+        if all(r is not None for r in runs):
+            out = {p: np.stack([r[p] for r in runs]).mean(axis=0) for p in all_phases}
         if out is None:
             print(f"  [skip] models/{args.model}_seed{s}.zip not found", flush=True)
             continue
@@ -464,6 +500,10 @@ def run_ensemble(args, output_dir):
         print(f"\n  significant ({label}): raw p<0.05 = {(_P < 0.05).sum()}/{_P.size}  ->  "
               f"BH-FDR q<0.05 = {(_Q < 0.05).sum()}/{_Q.size}")
 
+    # Event class the occupancy deltas score, from the trained models' sidecar.
+    from utils.model_io import resolve_env_config
+    save_kw['target_event'] = resolve_env_config(
+        f"{args.model}_seed{args.seeds[0]}").target_event
     np.savez(output_dir / 'shapley_ensemble.npz', **save_kw)
     print(f"\n  Saved {output_dir / 'shapley_ensemble.npz'}")
 
@@ -510,7 +550,7 @@ def main():
     parser.add_argument("--n-permutations", type=int, default=20, help="Permutations per run")
     parser.add_argument("--master-seed", type=int, default=42, help="Master random seed")
     parser.add_argument("--workers", type=int, default=None,
-                        help="Parallel workers (default: cpu_count - 2; use 1 for serial)")
+                        help="Parallel workers (default: Slurm allocation, else cpu_count - 2; use 1 for serial)")
     parser.add_argument("--no-wandb", action="store_true",
                         help="Disable W&B logging")
     args = parser.parse_args()
