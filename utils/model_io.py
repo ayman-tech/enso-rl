@@ -2,7 +2,7 @@
 import sys
 import json
 import warnings
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 from pathlib import Path
 
 repo_root = Path(__file__).parent.parent
@@ -16,6 +16,8 @@ from XRO.core import XRO
 
 # Written next to models/<name>.zip by scripts/train.py.
 ENVCONFIG_SUFFIX = "_envconfig.json"
+# XRO stepping of every model trained before EnvConfig.xro_stepping existed.
+LEGACY_STEPPING = "mean_restart"
 
 
 def _resolve_model_path(model_path: str) -> Path:
@@ -53,17 +55,23 @@ def resolve_env_config(model_path: str, base: EnvConfig = None) -> EnvConfig:
     Falls back with a warning rather than an error, so models predating the sidecar
     (model4..model12) still load -- but the warning is the cue that clip_mode /
     bounds_scale / regime must be supplied by hand for those.
+
+    xro_stepping: every model whose sidecar predates the field, and every model with no
+    sidecar at all, was trained with the original "mean_restart" stepping, so that is
+    what they resolve to (not the current "end_state" default). New sidecars record it.
     """
     path = envconfig_path(model_path)
     if not path.exists():
         warnings.warn(
             f"No {path.name} beside {Path(model_path).name} -- falling back to the "
-            f"current EnvConfig defaults. Pass --clip-mode/--bounds-scale/--regime "
-            f"explicitly if this model was trained under different settings.",
+            f"current EnvConfig defaults (with the original mean_restart XRO stepping). "
+            f"Pass --clip-mode/--bounds-scale/--regime explicitly if this model was "
+            f"trained under different settings.",
             stacklevel=2)
-        return base if base is not None else EnvConfig()
+        return replace(base if base is not None else EnvConfig(), xro_stepping=LEGACY_STEPPING)
 
     data = json.loads(path.read_text())
+    data.setdefault("xro_stepping", LEGACY_STEPPING)
     known = {f.name for f in fields(EnvConfig)}
     unknown = set(data) - known
     if unknown:

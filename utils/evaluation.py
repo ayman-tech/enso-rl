@@ -235,7 +235,7 @@ def simulate_trajectory(env, agent=None, num_months=6000, disable_control_for_id
     sim_enso_history = [env.state[0]]
     actions_history = []
     states_history = [env.state.copy()]
-    # Raw dynamics output before the safety clip (see xro_step(diag=...)). Equals
+    # Raw dynamics output before the safety clip (see diag= in utils/physics.py). Equals
     # states_history wherever the clip did not bind.
     states_unclipped_history = [getattr(env, 'state_unclipped', env.state).copy()]
     total_rewards = 0.0

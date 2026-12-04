@@ -112,10 +112,11 @@ class EnvConfig:
     })
 
     # --- State safety clip -------------------------------------------------
-    # xro_step applies up to two clips per step: one after the action is added
-    # (before the dynamics, 9 forced modes only) and one after model.simulate
-    # (all 10 modes). clip_mode selects which are active:
-    #   "post"  (default) -- only after simulate. This is the only clip that
+    # The XRO step (utils/physics.py, either stepping) applies up to two clips per
+    # step: one after the action is added (before the dynamics, 9 forced modes only)
+    # and one after the month is integrated (all 10 modes; for "end_state" both the
+    # carried end-of-month state and the reported month mean). clip_mode selects:
+    #   "post"  (default) -- only after the dynamics. This is the only clip that
     #           bounds the realised state that is stored, observed and rewarded,
     #           and the only one that can bound Nino3.4. It also leaves the
     #           recorded action equal to the applied action: the pre-dynamics clip
@@ -129,6 +130,19 @@ class EnvConfig:
     # Multiplier on the observed min/max envelope, applied about each mode's
     # observed midpoint.
     bounds_scale: float = 1.0
+
+    # --- How the env advances XRO each month (utils/physics.py) ---------------
+    #   "end_state"    (default) -- integrate one month from the END-of-month state
+    #                  of the previous month, carrying XRO's red-noise state, and
+    #                  report the month's mean. Reproduces a single long
+    #                  XRO.simulate run (verified in tests/test_physics_stepping.py).
+    #   "mean_restart" -- original stepping: one simulate(nyear=1) call per month,
+    #                  restarting from the previous month's AVERAGE state with fresh
+    #                  noise. Advances only ~half a month per step, so ENSO runs slow
+    #                  (too few, too long events). Kept so models trained in it can
+    #                  be re-run; sidecars without this field resolve to it
+    #                  (utils/model_io.resolve_env_config).
+    xro_stepping: str = "end_state"
 
     # Data configuration
     data_config: Dict = field(default_factory=lambda: {
@@ -157,6 +171,8 @@ class EnvConfig:
             raise ValueError(f"clip_mode must be both/pre/post/none, got {self.clip_mode!r}")
         if self.bounds_scale < 1.0:
             raise ValueError("bounds_scale must be >= 1.0 (1.0 = observed envelope)")
+        if self.xro_stepping not in ("end_state", "mean_restart"):
+            raise ValueError(f"xro_stepping must be end_state/mean_restart, got {self.xro_stepping!r}")
         if self.target_event not in ("multi", "single"):
             raise ValueError(f"target_event must be multi/single, got {self.target_event!r}")
         if self.reward_index not in ("raw", "oni_lag1"):

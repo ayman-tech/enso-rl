@@ -30,12 +30,15 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from utils.parallel import default_workers  # noqa: E402
 
+# x_dyn / noise_red: hidden end-of-month state and red-noise state of the "end_state"
+# XRO stepping; without them a restored branch would resume from the wrong physics.
 DYNAMIC = ('state', 'state_unclipped', 'current_step', 'month_offset',
-           'enso_history', 'consecutive_enso_months', 'enso_phase_sign')
+           'enso_history', 'consecutive_enso_months', 'enso_phase_sign',
+           'x_dyn', 'noise_red')
 
 
 def snapshot(env):
-    result = {k: copy.deepcopy(getattr(env, k)) for k in DYNAMIC}
+    result = {k: copy.deepcopy(getattr(env, k, None)) for k in DYNAMIC}
     result['noise'] = copy.deepcopy(env.rng_physics.bit_generator.state)
     return result
 

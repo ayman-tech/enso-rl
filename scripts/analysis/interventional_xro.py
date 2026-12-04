@@ -101,7 +101,9 @@ def rollout(env, num_months, seed, action_idxs=None, magnitude=0.0,
     if mode == 'pulse' and action_idxs is not None and magnitude != 0.0:
         for ai in action_idxs:
             gi = ai + 1  # state index (0 = Nino34, not actuated)
-            env.state[gi] += magnitude * (state_std[gi] if state_std is not None else 1.0)
+            # perturb_state also moves the hidden end-of-month state the next month
+            # integrates from; editing env.state alone would not reach the physics.
+            env.perturb_state(gi, magnitude * (state_std[gi] if state_std is not None else 1.0))
         obs = env._get_obs()
 
     enso_history = [env.state[0]]

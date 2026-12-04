@@ -20,7 +20,7 @@ LABELS = {'Neutral': 0, 'Single-year El Nino': 1, 'Single-year La Nina': 2,
 def migrate(path):
     path = Path(path)
     with np.load(path, allow_pickle=True) as archive:
-        if int(archive['schema_version']) == 5:
+        if int(archive['schema_version']) >= 5:
             print(f'Already centered: {path}')
             return
         if int(archive['schema_version']) != 4 or int(archive['nino34_smooth_months']) != 3:

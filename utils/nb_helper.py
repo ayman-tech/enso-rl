@@ -285,7 +285,7 @@ def _load_npz(path):
 #
 #   v5 -- centered three-month event index; explicit smoothing alignment metadata.
 # WRITER version -- what inference.py stamps on new files.
-INFERENCE_SCHEMA = 5
+INFERENCE_SCHEMA = 6  # v6: records xro_stepping (v5 files stay loadable)
 # Reject old conventions rather than silently mixing event dates across analyses.
 MIN_INFERENCE_SCHEMA = 5
 
@@ -326,6 +326,17 @@ def inference_smooth_months(d):
     if 'nino34_smooth_months' not in d.files:
         return 1
     return int(d['nino34_smooth_months'])
+
+
+def inference_xro_stepping(d):
+    """XRO stepping the rollouts in `d` were simulated with.
+
+    Files written before schema v6 predate the "end_state" correction, so they are
+    "mean_restart". Assert equality before combining two ensembles in one figure.
+    """
+    if 'xro_stepping' not in d.files:
+        return 'mean_restart'
+    return str(d['xro_stepping'])
 
 
 def inference_reward_config(d):

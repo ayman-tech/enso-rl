@@ -54,6 +54,9 @@ Action scaling invariant (schema v2):
                                                  Recorded so a consumer can assert which
                                                  convention produced the labels.
 
+  xro_stepping        str (schema v6)           "end_state" | "mean_restart"; files
+                                                 without it are "mean_restart".
+
 Which series to use (schema v5):
   Event statistics  -> *_mye_label / *_nino34_oni   (ONI, centered 3-month mean)
   Dynamical         -> *_obs[..., 0]                (RAW monthly)
@@ -350,6 +353,10 @@ def main():
         spinup=SPINUP,
         bounds_scale=env_config.bounds_scale,
         clip_mode=env_config.clip_mode,
+        # How XRO was stepped (schema v6): "end_state" (corrected) or "mean_restart"
+        # (original, ~half-month-per-step). Ensembles in different physics must not
+        # be compared directly; see utils.nb_helper.inference_xro_stepping.
+        xro_stepping=env_config.xro_stepping,
         reward_config=json.dumps(env_config.reward_config, sort_keys=True),
         # Event class the agents were trained for; *_mye_label keeps all five
         # classes either way (1/2 single-year, 3/4 multi-year).

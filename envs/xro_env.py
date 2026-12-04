@@ -4,7 +4,7 @@ XRO ENSO Environment for Gymnasium.
 import numpy as np
 import gymnasium as gym
 from gymnasium import spaces
-from utils.physics import xro_step
+from utils.physics import xro_step_end_state, xro_step_mean_restart
 from utils.data_processing import get_data
 
 
@@ -30,8 +30,9 @@ class XROMultiYearEnv(gym.Env):
                 (randomness axis #4). Independent of seed_physics so the two axes can
                 be studied separately.
             seed_physics (int or None): Seed for the XRO climate-noise stream
-                (randomness axis #5). Each step draws one integer from this generator
-                to seed XRO.simulate.
+                (randomness axis #5). "end_state" stepping draws XRO's red-noise
+                innovations from it; "mean_restart" draws one integer per step to seed
+                XRO.simulate.
             reseed_on_reset (bool): If True (default), reset(seed=X) re-derives both
                 generators deterministically from X, so reset(seed) fixes both the
                 start state AND the noise sequence — the contract the paired-comparison
@@ -52,6 +53,17 @@ class XROMultiYearEnv(gym.Env):
         self.rng_init = np.random.default_rng(seed_init)        # axis #4: start state
         self.rng_physics = np.random.default_rng(seed_physics)  # axis #5: climate noise
         self._reseed_on_reset = reseed_on_reset
+
+        # How XRO is advanced each month (EnvConfig.xro_stepping; utils/physics.py).
+        # params built by hand without the key keep the original behaviour.
+        self.xro_stepping = params.get('xro_stepping', 'mean_restart')
+        if self.xro_stepping not in ('end_state', 'mean_restart'):
+            raise ValueError(f"unknown xro_stepping {self.xro_stepping!r}")
+        # "end_state" carries two hidden quantities between months: the end-of-month
+        # integrated state (where the next month's integration resumes) and XRO's
+        # unit red-noise state. self.state is the reported month mean.
+        self.x_dyn = None
+        self.noise_red = None
         
         # Action space: 9D continuous [-1, 1]
         self.action_space = spaces.Box(
@@ -156,6 +168,13 @@ class XROMultiYearEnv(gym.Env):
         random_month = self.rng_init.integers(1, 13)
         self.state = np.array(get_data(self.train_ds, self.var_names, random_year, random_month), dtype=np.float32)
         self.state_unclipped = self.state.copy()   # no dynamics have run yet
+        # The observed month mean stands in for the state entering the next month;
+        # the red noise starts from its stationary (unit-variance) distribution.
+        # (Only drawn for "end_state": an extra draw would shift the original
+        # stepping's noise stream and break reproduction of old runs.)
+        self.x_dyn = self.state.astype(np.float64)
+        self.noise_red = (self.rng_physics.standard_normal(self.n_modes)
+                          if self.xro_stepping == 'end_state' else None)
 
         # Align the seasonal clock to the sampled state's real calendar month so
         # the state evolves under its true season (e.g. an August state advances
@@ -171,6 +190,18 @@ class XROMultiYearEnv(gym.Env):
         self.enso_phase_sign = 0
 
         return self._get_obs(), {}
+
+    def perturb_state(self, idx, delta):
+        """Add `delta` to state mode `idx` (e.g. an initial-condition pulse).
+
+        Use this instead of editing env.state directly: under "end_state" stepping the
+        next month integrates from x_dyn, so a change to state alone would be ignored.
+        """
+        self.state = np.array(self.state, copy=True)
+        self.state[idx] += delta
+        if self.x_dyn is not None:
+            self.x_dyn = np.array(self.x_dyn, dtype=np.float64, copy=True)
+            self.x_dyn[idx] += delta
 
     def _get_obs(self):
         """Get observation: z-scored state + seasonal-month feature + current
@@ -205,8 +236,14 @@ class XROMultiYearEnv(gym.Env):
         # Step the model. Pass the season-aligned calendar index so the XRO
         # seasonal parameters match the state's real month (see month_offset).
         _diag = {}
-        self.state = xro_step(self.state, self.params, action, self.rng_physics,
-                              self.current_step + self.month_offset, diag=_diag)
+        if self.xro_stepping == 'end_state':
+            self.x_dyn, state, self.noise_red = xro_step_end_state(
+                self.x_dyn, self.noise_red, self.params, action, self.rng_physics,
+                self.current_step + self.month_offset, diag=_diag)
+            self.state = state
+        else:
+            self.state = xro_step_mean_restart(self.state, self.params, action, self.rng_physics,
+                                               self.current_step + self.month_offset, diag=_diag)
         # Raw dynamics output before the safety clip (one-step overshoot diagnostic).
         self.state_unclipped = _diag.get('pre_clip_state', self.state).copy()
         self.enso_history.append(self.state[0])

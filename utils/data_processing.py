@@ -82,14 +82,21 @@ def prepare_xro_parameters(model, train_ds, var_names, *, config):
     residuals = fitted_params['Y'] - fitted_params['Yfit']
     noise_cov = np.cov(residuals.values, rowvar=True)
     
-    # Precompute the 12 calendar-month rolls of fit_ds once. xro_step needs the
+    # Precompute the 12 calendar-month rolls of fit_ds once. the mean_restart stepping needs the
     # roll aligned to step % 12 every month; there are only 12 distinct rolls, so
     # caching them here avoids re-rolling the xarray Dataset on every env step
     # (a large per-step cost across all rollout-based analyses). The cached rolls
     # are identical to the per-step roll and are used read-only by model.simulate.
+    # Only the original "mean_restart" stepping reads these (via model.simulate).
     fit_ds_rolled = [
         fitted_params.roll(cycle=-m, roll_coords=False) for m in range(12)
     ]
+    # The "end_state" stepping integrates XRO directly, month by month, with the same
+    # operators model.simulate unpacks (cycle index = calendar month, 0 = Jan).
+    Lac, a1, xi_std, NLb, NLc, NROT, NROH = model._retrieve_fit_parameters(
+        fitted_params, is_xi_stdac=True)
+    xro_ops = {'Lac': Lac, 'a1': a1, 'xi_std': xi_std, 'NLb': NLb, 'NLc': NLc,
+               'NROT': NROT, 'NROH': NROH}
 
     # Derive the observed envelope here, then widen it exactly once. Keeping bound
     # ownership in this function prevents compounding when constructing variants.
@@ -100,6 +107,8 @@ def prepare_xro_parameters(model, train_ds, var_names, *, config):
         'model': model,
         'fit_ds': fitted_params,
         'fit_ds_rolled': fit_ds_rolled,
+        'xro_ops': xro_ops,
+        'xro_stepping': config.xro_stepping,
         'noise_cov': noise_cov,
         'var_names': var_names,
         'bounds': bounds,

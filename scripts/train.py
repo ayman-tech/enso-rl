@@ -183,7 +183,8 @@ def train_ppo_agent(env, train_config: TrainConfig, wandb_config: WandbConfig,
         # Re-seed the two remaining optimization-side axes just before learning so
         # they are independent of weight init: the PyTorch RNG now drives action
         # sampling (axis #2) and the global NumPy RNG drives the mini-batch shuffle
-        # (axis #3). The physics global-RNG isolation in xro_step keeps #3 clean.
+        # (axis #3). The physics never touches the global RNG (end_state draws only from
+        # rng_physics; mean_restart snapshots/restores it around simulate), so #3 stays clean.
         if seeds.action is not None:
             th.manual_seed(seeds.action)
         if seeds.shuffle is not None:
@@ -437,7 +438,7 @@ def main():
         # (max_steps=None) so each eval is one clean uninterrupted rollout — this
         # matches the continuing objective PEB optimizes and the regime of the final
         # inference.npz. Left unseeded: it only feeds the logged eval curves and,
-        # thanks to the global-RNG isolation in xro_step, cannot perturb the training
+        # since the physics never consumes the global NumPy RNG, cannot perturb the training
         # shuffle or the trained model.
         eval_env = XROMultiYearEnv(
             params=params,

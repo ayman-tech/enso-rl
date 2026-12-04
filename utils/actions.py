@@ -43,7 +43,7 @@ def calendar_month(step, start_month=0):
 
 
 def scale_for_step(step, start_month=0, action_scale=None):
-    """[9] scale applied at a single step. Used by xro_step."""
+    """[9] scale applied at a single step. Used by the XRO steppers in utils/physics.py."""
     return _as_matrix(action_scale)[:, int(calendar_month(step, start_month))]
 
 

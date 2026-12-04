@@ -1,17 +1,135 @@
 """
 Physics simulation functions for XRO climate model.
+
+Two ways of advancing XRO by one month (EnvConfig.xro_stepping):
+
+- "end_state" (xro_step_end_state, default): integrate the month directly with XRO's
+  own integrator from the END-of-month state of the previous month, carrying XRO's
+  red-noise state from month to month, and report the month's mean. This is exactly
+  what one long XRO.simulate run does internally (tests/test_physics_stepping.py).
+- "mean_restart" (xro_step_mean_restart, original): one model.simulate(nyear=1) call per
+  month, restarting from the previous month's AVERAGE state with freshly drawn noise.
+  simulate() returns the month mean (the average of its 10 sub-steps), which sits only
+  about half-way through the month, so each step advanced ENSO by ~half a month while
+  the seasonal clock advanced a full month. Kept so models trained in it can be re-run.
 """
 import numpy as np
 import xarray as xr
 
 from utils.actions import calendar_month, scale_for_step
 
+N_SUBSTEPS = 10          # XRO.simulate's default nstep (integration steps per month)
+N_MONTHS = 12
 
-def xro_step(state, params, action, rng, step_idx, xro_debug=False, diag=None):
+
+def _clip_to_bounds(x, var_names, bounds):
+    """Clip each mode of x (in place) to its [min, max] bound, if it has one."""
+    for i, var_name in enumerate(var_names):
+        if var_name in bounds:
+            lo, hi = bounds[var_name]
+            x[i] = np.clip(x[i], lo, hi)
+    return x
+
+
+def _control_forcing(action, params, month):
+    """[10] state increment for a 9-D action: scaled at `month`, no direct Nino3.4 forcing."""
+    scale = scale_for_step(month, 0, params.get('action_scale', None))
+    return np.insert(np.asarray(action, dtype=np.float64) * scale, 0, 0.0)
+
+
+def red_noise_update(noise_red, a1, rng):
+    """One month of XRO's unit red noise: red <- a1*red + sqrt(1-a1^2)*z (XRO.gen_noise)."""
+    return a1 * noise_red + np.sqrt(1.0 - a1 * a1) * rng.standard_normal(noise_red.shape)
+
+
+def xro_month(x_start, month, ops, noise, nstep=N_SUBSTEPS):
+    """Integrate XRO over one calendar month with XRO's own integrator.
+
+    Args:
+        x_start: [10] state entering the month.
+        month: 0-based calendar month being integrated (selects the seasonal operators;
+            0 = January, the same cycle index XRO.simulate uses).
+        ops: params['xro_ops'] (from prepare_xro_parameters).
+        noise: [10] stochastic forcing for this month (held constant over the month,
+            as in XRO.simulate).
+
+    Returns:
+        (x_end, x_mean): end-of-month state, and the month mean of the sub-steps
+        (what XRO.simulate reports for this month).
     """
-    Adds Action (Tuned) to the state and advances the XRO model by one month 
-    using model.simulate().
-    
+    from XRO.core import XRO
+    m = int(month) % N_MONTHS
+    X = np.array(x_start, dtype=np.float64).reshape(-1, 1)   # copy: the core mutates X
+    X_end, X_mean = XRO._integration_core(
+        X, ops['Lac'][:, :, m], ops['NLb'][:, m], ops['NLc'][:, m],
+        ops['NROT'][:, m], ops['NROH'][:, m],
+        np.asarray(noise, dtype=np.float64).reshape(-1, 1),
+        1.0 / N_MONTHS / nstep, nstep)
+    return X_end[:, 0].copy(), X_mean[:, 0].copy()
+
+
+def xro_step_end_state(x_dyn, noise_red, params, action, rng, step_idx, diag=None,
+                       noise_z=None):
+    """Advance XRO one month from the end-of-month state (the "end_state" stepping).
+
+    Args:
+        x_dyn: [10] end-of-month state of the previous month (where integration resumes).
+        noise_red: [10] XRO unit red-noise state carried from the previous month.
+        params: env params (xro_ops, action_scale, bounds, clip_mode, var_names).
+        action: [9] raw policy action in [-1, 1].
+        rng: the env's physics generator (randomness axis #5).
+        step_idx: true calendar month of the CURRENT state (current_step + month_offset),
+            i.e. the month the agent just observed. The month produced is the next one.
+        diag: optional dict; 'pre_clip_state' receives the unclipped month mean.
+        noise_z: optional [10] standard-normal innovation to use instead of drawing from
+            rng (tests use it to replay XRO.simulate's noise exactly).
+
+    Returns:
+        (x_end, state, noise_red): next end-of-month state, the reported state (month
+        mean, after the post-dynamics clip), and the updated noise state.
+
+    Calendar: XRO integrates the state entering month j with operator j and reports
+    month j's mean. The current state is month L's mean, so the month produced is L+1
+    and uses operator L+1. The action keeps the scale of month L (the month it was
+    decided on), matching utils.actions and the recorders in utils/evaluation.py.
+    """
+    ops, var_names = params['xro_ops'], params['var_names']
+    bounds = params.get('bounds', {})
+    clip_mode = params.get('clip_mode', 'both')
+    label_month = int(calendar_month(step_idx))
+    month = (label_month + 1) % N_MONTHS
+
+    x_start = np.asarray(x_dyn, dtype=np.float64) + _control_forcing(action, params, label_month)
+    if clip_mode in ('both', 'pre'):
+        _clip_to_bounds(x_start, var_names, bounds)
+
+    a1 = ops['a1']
+    if noise_z is None:
+        noise_red = red_noise_update(np.asarray(noise_red, dtype=np.float64), a1, rng)
+    else:
+        noise_red = a1 * np.asarray(noise_red, dtype=np.float64) + np.sqrt(1.0 - a1 * a1) * noise_z
+    noise = ops['xi_std'][:, month] * noise_red
+
+    x_end, x_mean = xro_month(x_start, month, ops, noise)
+    if diag is not None:
+        diag['pre_clip_state'] = x_mean.copy()
+    if clip_mode in ('both', 'post'):
+        _clip_to_bounds(x_end, var_names, bounds)
+        _clip_to_bounds(x_mean, var_names, bounds)
+
+    if not (np.all(np.isfinite(x_end)) and np.all(np.isfinite(x_mean))):
+        # Same fallback as the original stepping: restart from climatology.
+        zeros = np.zeros_like(x_mean)
+        return zeros, zeros.copy(), np.zeros_like(noise_red)
+    return x_end, x_mean, noise_red
+
+
+def xro_step_mean_restart(state, params, action, rng, step_idx, xro_debug=False, diag=None):
+    """
+    ORIGINAL stepping ("mean_restart"; see the module docstring for why it runs slow).
+    Adds Action (Tuned) to the state and advances the XRO model by one month
+    using model.simulate(), restarting from the returned month-MEAN state.
+
     Args:
         state (np.ndarray): Current state (10 variables)
         params (dict): Parameters dict containing model, fit_ds, var_names, bounds, action_scale
