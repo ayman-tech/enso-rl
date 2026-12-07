@@ -29,7 +29,7 @@ from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
 # Import configurations and utilities
 from config import TrainConfig, EnvConfig, WandbConfig, apply_single_year_preset
 from utils import suppress_warnings, timer
-from utils.model_io import save_env_config, resolve_model_path
+from utils.model_io import save_env_config, resolve_model_path, bestlift_path, envconfig_path
 from utils.seeding import SeedBundle, resolve_seeds, model_name
 from utils.data_processing import (
     load_observational_data, 
@@ -210,6 +210,8 @@ def train_ppo_agent(env, train_config: TrainConfig, wandb_config: WandbConfig,
             else:
                 out_dir = Path("plots") / name
                 run_stem = "training"
+            best_stem = bestlift_path(train_config.model_save_path + ".zip").with_suffix("")
+            best_stem.parent.mkdir(parents=True, exist_ok=True)
             callbacks.append(TrainingHistoryCallback(
                 eval_env=eval_env,
                 out_dir=out_dir,
@@ -217,7 +219,9 @@ def train_ppo_agent(env, train_config: TrainConfig, wandb_config: WandbConfig,
                 model_name=name,
                 eval_freq=eval_freq,
                 eval_steps=train_config.eval_steps,
-                best_model_path=train_config.model_save_path,
+                # Best-lift checkpoint goes to <run>/bestlift/, NOT over the final model:
+                # the final policy is what gets analysed (see utils/model_io.BESTLIFT_DIR).
+                best_model_path=str(best_stem),
                 verbose=1,
             ))
         model.learn(
@@ -232,12 +236,18 @@ def train_ppo_agent(env, train_config: TrainConfig, wandb_config: WandbConfig,
         # Parse metrics
         print("[OK] Training completed successfully!")
         
-        if eval_env is not None and os.path.exists(f"{train_config.model_save_path}.zip"):
-            model = PPO.load(train_config.model_save_path, env=env)
-            print(f"[OK] Loaded best checkpoint from {train_config.model_save_path}.zip")
-        else:
-            model.save(train_config.model_save_path)
-            print(f"[OK] Model saved to {train_config.model_save_path}.zip")
+        # Always keep the FINAL policy as the model. Earlier runs instead reloaded the
+        # checkpoint with the best multi-year lift, which for high action penalties was
+        # often an early, over-pushing policy whose reward was below the zero-action
+        # baseline (m5: 7 of 10 seeds saved in the first quarter of training).
+        model.save(train_config.model_save_path)
+        print(f"[OK] Final model saved to {train_config.model_save_path}.zip")
+        if eval_env is not None and best_stem.with_suffix(".zip").exists():
+            # Sidecar beside the best-lift checkpoint so it loads with the same EnvConfig.
+            import shutil
+            shutil.copyfile(envconfig_path(train_config.model_save_path + ".zip"),
+                            envconfig_path(str(best_stem) + ".zip"))
+            print(f"[OK] Best-lift checkpoint kept at {best_stem}.zip (sensitivity checks only)")
         
         # Log model as artifact (only if W&B is enabled)
         if wandb.run is not None:

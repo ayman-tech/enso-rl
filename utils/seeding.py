@@ -45,7 +45,7 @@ def discover_seeds(model, models_dir="models"):
     # Run folder (models/<model>/, the current layout) and flat models/ (older runs).
     for p in sorted(root.glob(f"{model}/{model}_seed*.zip")) + sorted(root.glob(f"{model}_seed*.zip")):
         m = pat.fullmatch(p.stem)
-        if not m:
+        if not m or p.stem.endswith(".tmp"):   # skip half-written checkpoints
             continue
         tok = m.group(1)
         seeds.add(int(tok) if tok.lstrip("-").isdigit() else tok)

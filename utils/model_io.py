@@ -7,6 +7,7 @@ New runs are stored one folder per run, keeping the full name on each file:
     models/<run>/<run>_seed<k>.zip
     models/<run>/<run>_seed<k>_envconfig.json
     models/<run>/run.json                      (what the run is; see write_run_manifest)
+    models/<run>/bestlift/<run>_seed<k>.zip    (best-lift checkpoint; see BESTLIFT_DIR)
 
 Older runs stored everything flat (models/<run>_seed<k>.zip). Both layouts are read:
 `resolve_model_path` / `envconfig_path` look in the run folder first, then the flat
@@ -37,6 +38,11 @@ LEGACY_STEPPING = "mean_restart"
 
 MODELS_DIR = "models"
 RUN_MANIFEST = "run.json"
+# Training keeps the FINAL policy as models/<run>/<name>.zip (what every analysis
+# loads). The checkpoint with the best multi-year lift seen during training is kept
+# apart, as models/<run>/bestlift/<name>.zip, for sensitivity checks only: selecting
+# on the reported metric inflates it and ignores the reward's penalties.
+BESTLIFT_DIR = "bestlift"
 _RUN_OF = re.compile(r"(?P<run>.+?)_seed[^/]*")
 
 
@@ -83,6 +89,16 @@ def model_file(model_path, suffix: str = ".zip", models_dir=MODELS_DIR) -> Path:
 def resolve_model_path(model_path) -> Path:
     """Where a model's .zip is (or will be written): see model_file."""
     return model_file(model_path, ".zip")
+
+
+def bestlift_path(model_path) -> Path:
+    """Where the best-lift checkpoint of a model goes: <run folder>/bestlift/<name>.zip.
+
+    Load it for a sensitivity check with its explicit path, e.g.
+    load_environment("models/m5/bestlift/m5_seed0", ...).
+    """
+    z = resolve_model_path(model_path)
+    return z.parent / BESTLIFT_DIR / z.name
 
 
 _resolve_model_path = resolve_model_path   # old private name, kept for callers

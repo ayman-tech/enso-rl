@@ -36,7 +36,8 @@ def _manifest(args, seeds, results=None):
     effective ones read back from a trained seed's envconfig sidecar."""
     info = {"kind": "ensemble", "n_seeds": len(seeds), "seeds": seeds,
             "total_timesteps": args.total_timesteps, "target": args.target,
-            "action_penalty": args.action_penalty, "lr": args.lr}
+            "action_penalty": args.action_penalty, "lr": args.lr,
+            "saved_model": "final policy (best-lift checkpoint in bestlift/, sensitivity only)"}
     if results is not None:
         ok = [s for s, _, good in results if good]
         info["seeds_ok"] = ok
