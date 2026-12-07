@@ -39,7 +39,7 @@ from stable_baselines3 import PPO
 
 # Import configurations and utilities
 from config import EnvConfig
-from utils.model_io import resolve_env_config
+from utils.model_io import resolve_env_config, require_model
 from utils.data_processing import load_observational_data, prepare_xro_parameters
 from utils.evaluation import evaluate_agent, simulate_trajectory
 from utils.visualization import (
@@ -71,19 +71,7 @@ def load_environment(model_path: str, env_config: EnvConfig):
     print("="*70)
     
     # Check model exists
-    model_path_str = model_path
-    
-    # Add .zip extension if not present
-    if not model_path_str.endswith('.zip'):
-        model_path_str += '.zip'
-    
-    # Prepend models/ if not already present
-    if not model_path_str.startswith('models'):
-        model_path_str = f'models/{model_path_str}'
-    
-    model_path = Path(model_path_str)
-    if not model_path.exists():
-        raise FileNotFoundError(f"Model not found: {model_path}\n Make sure you have trained the model")
+    model_path = require_model(model_path)
     
     # Load data
     print("\nLoading observational data...")

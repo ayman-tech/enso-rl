@@ -68,8 +68,10 @@ def target_of_model(prefix):
     archive = ROOT / "plots" / prefix / "inference.npz"
     if archive.exists():
         return target_of(archive)
-    sidecar = ROOT / "models" / f"{prefix}_seed0_envconfig.json"
-    if sidecar.exists():
+    sidecar = next((p for p in (ROOT / "models" / prefix / f"{prefix}_seed0_envconfig.json",
+                                ROOT / "models" / f"{prefix}_seed0_envconfig.json") if p.exists()),
+                   None)
+    if sidecar is not None:
         return json.loads(sidecar.read_text()).get('target_event', 'multi')
     warnings.warn(f"No inference.npz or envconfig for {prefix!r}; assuming multi-year.",
                   stacklevel=2)

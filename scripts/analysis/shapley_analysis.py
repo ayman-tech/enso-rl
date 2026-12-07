@@ -86,19 +86,11 @@ def load_environment(model_path: str):
     from envs import XROMultiYearEnv
     from XRO.core import XRO
 
-    from utils.model_io import resolve_env_config
+    from utils.model_io import resolve_env_config, require_model
 
     # The config the model was trained under (target event, reward index, obs size).
     env_config = resolve_env_config(model_path)
-    model_path_str = model_path
-    if not model_path_str.endswith('.zip'):
-        model_path_str += '.zip'
-    if not model_path_str.startswith('models'):
-        model_path_str = f'models/{model_path_str}'
-
-    model_path = Path(model_path_str)
-    if not model_path.exists():
-        raise FileNotFoundError(f"Model not found: {model_path}")
+    model_path = require_model(model_path)
 
     obs_ds, train_ds, var_names, bounds = load_observational_data(
         env_config.data_config["data_path"],

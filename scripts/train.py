@@ -29,7 +29,7 @@ from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
 # Import configurations and utilities
 from config import TrainConfig, EnvConfig, WandbConfig, apply_single_year_preset
 from utils import suppress_warnings, timer
-from utils.model_io import save_env_config
+from utils.model_io import save_env_config, resolve_model_path
 from utils.seeding import SeedBundle, resolve_seeds, model_name
 from utils.data_processing import (
     load_observational_data, 
@@ -380,10 +380,12 @@ def main():
     # are distinguishable on disk; otherwise keep the name as-is (master convention).
     save_name = model_name(args.name, seeds)
     wandb_config.name = save_name
-    train_config.model_save_path = "models/" + save_name
+    # models/<run>/<save_name>(.zip), or the existing flat models/<save_name> when
+    # retraining a model stored in the old layout (see utils/model_io.model_file).
+    train_config.model_save_path = str(resolve_model_path(save_name).with_suffix(""))
 
     # Record the full env config beside the model BEFORE training,
-    cfg_path = save_env_config(train_config.model_save_path, env_config)
+    cfg_path = save_env_config(train_config.model_save_path + ".zip", env_config)
 
     print("\n")
     print("-"*20 + "ENSO RL AGENT TRAINING PIPELINE" + "-"*20)

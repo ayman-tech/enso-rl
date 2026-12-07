@@ -7,8 +7,9 @@ cross-seed spread is itself a result — if several seeds reach high mye_prob vi
 different strategies, that is evidence of multiple pathways to multi-year ENSO.
 
 Each agent is trained by invoking scripts/train.py with its own --seed and a
-per-seed model name (models/<prefix>_seed<seed>.zip), so runs are fully
-independent and reproducible.
+per-seed model name, so runs are fully independent and reproducible. Models are
+saved in one folder per run, models/<prefix>/<prefix>_seed<seed>.zip, with a
+models/<prefix>/run.json recording what the run is (see utils/model_io).
 
 Usage:
     uv run scripts/train_ensemble.py --n-seeds 10 --total-timesteps 240000 --no-wandb
@@ -27,6 +28,30 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 repo_root = Path(__file__).parent.parent
 sys.path.insert(0, str(repo_root))
 from utils.parallel import default_workers  # noqa: E402
+from utils.model_io import resolve_model_path, envconfig_path, write_run_manifest  # noqa: E402
+
+
+def _manifest(args, seeds, results=None):
+    """models/<prefix>/run.json: the requested settings, then (after training) the
+    effective ones read back from a trained seed's envconfig sidecar."""
+    info = {"kind": "ensemble", "n_seeds": len(seeds), "seeds": seeds,
+            "total_timesteps": args.total_timesteps, "target": args.target,
+            "action_penalty": args.action_penalty, "lr": args.lr}
+    if results is not None:
+        ok = [s for s, _, good in results if good]
+        info["seeds_ok"] = ok
+        info["seeds_failed"] = [s for s, _, good in results if not good]
+        if ok:
+            cfg_file = envconfig_path(f"{args.prefix}_seed{ok[0]}")
+            if cfg_file.exists():
+                import json
+                cfg = json.loads(cfg_file.read_text())
+                info["action_penalty"] = cfg.get("reward_config", {}).get(
+                    "action_penalty_weight", info["action_penalty"])
+                for k in ("target_event", "xro_stepping", "clip_mode", "bounds_scale", "regime"):
+                    if k in cfg:
+                        info[k] = cfg[k]
+    return write_run_manifest(args.prefix, info)
 
 
 def _build_cmd(seed, args, train_script):
@@ -81,7 +106,7 @@ def main():
                         help="Control-effort weight for every agent in the ensemble "
                              "(see scripts/train.py --action-penalty).")
     parser.add_argument("--prefix", type=str, default="ensemble_model",
-                        help="Model name prefix; saved as models/<prefix>_seed<seed>")
+                        help="Model name prefix; saved as models/<prefix>/<prefix>_seed<seed>")
     parser.add_argument("--target", choices=("multi", "single"), default="multi",
                         help="Event class the reward targets (see scripts/train.py --target).")
     parser.add_argument("--no-wandb", action="store_true", help="Disable W&B logging")
@@ -110,6 +135,8 @@ def main():
           f"target = {args.target} | workers = {n_workers}")
     print("=" * 70)
 
+    print(f"  run record: {_manifest(args, seeds)}")
+
     start = time.time()
     results = []
 
@@ -117,7 +144,7 @@ def main():
         # Serial: stream each run's output live (unchanged behavior).
         for i, seed in enumerate(seeds):
             name = f"{args.prefix}_seed{seed}"
-            print(f"\n[{i+1}/{len(seeds)}] seed={seed} -> models/{name}.zip")
+            print(f"\n[{i+1}/{len(seeds)}] seed={seed} -> {resolve_model_path(name)}")
             seed, name, ok, el, _ = _run_one(seed, args, train_script, stream=True)
             results.append((seed, name, ok))
             print(f"  {'[OK]' if ok else '[FAILED]'} seed={seed} ({el:.0f}s)", flush=True)
@@ -132,7 +159,7 @@ def main():
                 results.append((seed, name, ok))
                 status = "[OK]" if ok else "[FAILED]"
                 print(f"[{n_done}/{len(seeds)}] {status} seed={seed} -> "
-                      f"models/{name}.zip ({el:.0f}s)", flush=True)
+                      f"{resolve_model_path(name)} ({el:.0f}s)", flush=True)
                 if not ok:
                     tail = "\n".join(out.splitlines()[-20:])
                     print(f"  --- last output for seed={seed} ---\n{tail}\n", flush=True)
@@ -146,7 +173,8 @@ def main():
     n_ok = sum(1 for _, _, ok in results if ok)
     print(f"  {n_ok}/{len(seeds)} succeeded")
     for seed, name, ok in results:
-        print(f"    seed={seed:<4} {'OK ' if ok else 'FAIL'}  models/{name}.zip")
+        print(f"    seed={seed:<4} {'OK ' if ok else 'FAIL'}  {resolve_model_path(name)}")
+    print(f"  run record: {_manifest(args, seeds, results)}")
     print("=" * 70)
     print(f"\nNext: analyze with\n"
           f"  uv run scripts/analysis/lift_analysis.py --ensemble --prefix {args.prefix} --seeds {' '.join(map(str, seeds))}")

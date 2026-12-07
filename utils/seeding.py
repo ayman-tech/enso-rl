@@ -39,14 +39,16 @@ def discover_seeds(model, models_dir="models"):
     case, e.g. ensemble_seed3.zip), otherwise as the raw string (e.g. a sweep model's
     0-0-0-0-3). Returns a sorted list (possibly empty if no matching models exist).
     """
-    seeds = []
+    seeds = set()
     pat = re.compile(rf"{re.escape(model)}_seed(.+)")
-    for p in sorted(Path(models_dir).glob(f"{model}_seed*.zip")):
+    root = Path(models_dir)
+    # Run folder (models/<model>/, the current layout) and flat models/ (older runs).
+    for p in sorted(root.glob(f"{model}/{model}_seed*.zip")) + sorted(root.glob(f"{model}_seed*.zip")):
         m = pat.fullmatch(p.stem)
         if not m:
             continue
         tok = m.group(1)
-        seeds.append(int(tok) if tok.lstrip("-").isdigit() else tok)
+        seeds.add(int(tok) if tok.lstrip("-").isdigit() else tok)
     return sorted(seeds, key=_seed_sort_key)
 
 
