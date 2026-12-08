@@ -43,4 +43,6 @@ AXES=$AXIS AXIS_BASELINE=$BASE PENALTY=0.2 PREFIX=$PREFIX TOTAL_TIMESTEPS=120000
   NO_WANDB=1 JOBS=$SLURM_CPUS_PER_TASK LOGDIR=logs/sweep_$PREFIX bash seed_axis_test.sh
 
 uv run scripts/analysis/inference.py --model $PREFIX-$AXIS --n-rollouts 30 --months 1200
-[ "$BASE" = "1" ] && uv run scripts/analysis/inference.py --model $PREFIX --n-rollouts 30 --months 1200
+if [ "$BASE" = "1" ]; then
+  uv run scripts/analysis/inference.py --model $PREFIX --n-rollouts 30 --months 1200
+fi
